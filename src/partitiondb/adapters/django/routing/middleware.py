@@ -76,13 +76,16 @@ class TenantMiddleware:
         self.auth_paths, self.auth_urlconf = tenant_auth_routes(get_config())
         self.admin_login_url = tenant_admin_login_url(get_config())
 
+    def is_shared_host(self, request):
+        hosts = get_config().get("SHARED_HOSTS", [])
+        if not hosts:
+            return False
+        hostname = (urlsplit("//" + request.get_host()).hostname or "").lower().rstrip(".")
+        return hostname in hosts
+
     def shared_response(self, request):
         config = get_config()
-        hosts = config.get("SHARED_HOSTS", [])
-        if not hosts:
-            return None
-        hostname = (urlsplit("//" + request.get_host()).hostname or "").lower().rstrip(".")
-        if hostname not in hosts:
+        if not self.is_shared_host(request):
             return None
         urlconf = config.get("SHARED_URLCONF")
         if not urlconf:
@@ -127,6 +130,12 @@ class TenantMiddleware:
             raise Http404("Unknown tenant")
         if not isinstance(tenant, Tenant):
             raise TypeError("PARTITIONDB resolver must return Tenant or None")
+        return self.enter_tenant(request, tenant)
+
+    def enter_tenant(self, request, tenant):
+        """Authorize the caller for a resolved tenant, then run the request inside it."""
+        if hasattr(request, "principal") and self.authorize is None:
+            raise ImproperlyConfigured("Shared identity requires an AUTHORIZE membership callback")
         if any(request.path_info.startswith(prefix) for prefix in self.auth_paths):
             return self.shared_urlconf_response(request, self.auth_urlconf)
         admin_path = get_config().get("TENANT_ADMIN_PATH", "/admin/")
@@ -168,3 +177,34 @@ class TenantMiddleware:
 
                 transaction.set_rollback(True, using=tenant.database)
             return response
+
+
+class SelectedTenantMiddleware(TenantMiddleware):
+    """Host routing plus an explicit tenant choice on shared hosts.
+
+    A shared-host request is first offered to the trusted ``TENANT_SELECTOR`` callback, which
+    receives the request (shared identity is already attached) and may return a Tenant, None,
+    or raise Http404 or PermissionDenied. None leaves the request a plain shared request.
+    A Tenant runs the same pipeline as a hostname-resolved tenant: AUTHORIZE membership,
+    admin permissions, the tenant transaction (rolled back on any error response) and the
+    tenant URLconf. The selector's answer is a claim, never authority: it cannot skip
+    AUTHORIZE, and it runs outside any tenant scope so it may only query the shared registry.
+    Tenant hosts keep resolving by hostname and ignore the selector.
+    """
+
+    def __init__(self, get_response):
+        super().__init__(get_response)
+        self.select = get_config().callback("TENANT_SELECTOR", required=True)
+        if self.authorize is None:
+            raise ImproperlyConfigured("TENANT_SELECTOR requires an AUTHORIZE membership callback")
+
+    def __call__(self, request):
+        if self.is_shared_host(request):
+            with tenant_scope(None):
+                tenant = self.select(request)
+            if tenant is not None:
+                if not isinstance(tenant, Tenant):
+                    raise TypeError("PARTITIONDB tenant selector must return Tenant or None")
+                return self.enter_tenant(request, tenant)
+        return super().__call__(request)
+

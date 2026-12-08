@@ -261,6 +261,24 @@ Notes:
 - Provider apps and migrations are shared; install and validate provider-specific verification/MFA separately.
 - **Not provided:** a native allauth adapter or cross-domain SSO. An absolute `TENANT_ADMIN_LOGIN_URL` redirects to a shared login host but needs a provider-supported session handoff for tenant cookies.
 
+## Selecting a tenant on a shared host
+
+Hostname routing can also accept an explicit tenant choice on a shared host (for example
+from a request header), so a tenant needs no hostname of its own.
+
+1. Use `SelectedTenantMiddleware` as the tenant boundary (set `components.tenant_middleware`).
+2. Set `TENANT_SELECTOR` to a trusted callback `selector(request) -> Tenant | None`, with
+   `AUTHORIZE` and `SHARED_HOSTS` configured and shared identity middleware before it.
+
+Behavior:
+
+- Only shared-host requests are offered to the selector. Tenant hosts still resolve by hostname.
+- `None` leaves a plain shared request. Raise `Http404` or `PermissionDenied` to refuse; use one
+  answer for unknown and forbidden tenants so callers cannot probe for them.
+- A returned tenant runs the normal pipeline: `AUTHORIZE`, admin permissions, the tenant
+  transaction (rolled back on error responses) and the tenant URLconf. The selection is a claim,
+  never authority. The selector runs outside any tenant scope and may query only the registry.
+
 ## Subfolder routing
 
 Path-based routing (`/t/<key>/...`) is an alternative to hostname routing.
