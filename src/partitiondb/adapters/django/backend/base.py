@@ -1,10 +1,14 @@
 """Django PostgreSQL backend. Resolve tenant state on every cursor acquisition."""
 
 from django.core.exceptions import ImproperlyConfigured
+from django.db.backends.postgresql.base import CursorDebugWrapper as PostgreSQLDebugCursor
 from django.db.backends.postgresql.base import DatabaseWrapper as PostgreSQLWrapper
 from django.db.backends.postgresql.introspection import DatabaseIntrospection
+from django.db.backends.postgresql.operations import DatabaseOperations as PostgreSQLOperations
+from django.db.backends.utils import CursorWrapper
 from psycopg.pq import TransactionStatus
 
+from partitiondb.adapters.django.backend.scoping import scoped_rows
 from partitiondb.adapters.django.routing.tenant_types import tenant_policy
 from partitiondb.credentials.runtime import current_database_credentials
 from partitiondb.postgres import search_path
@@ -30,6 +34,25 @@ class SchemaIntrospection(DatabaseIntrospection):
         return [TableInfo(*row) for row in cursor.fetchall()]
 
 
+class ScopedIteration:
+    """Iterating a cursor (including raw querysets) stays in the scope that opened it."""
+
+    def __init__(self, cursor, db):
+        super().__init__(cursor, db)
+        self.opened_tenant = current_tenant(required=False)
+
+    def __iter__(self):
+        return scoped_rows(super().__iter__(), self.opened_tenant)
+
+
+class ScopedCursor(ScopedIteration, CursorWrapper):
+    pass
+
+
+class ScopedDebugCursor(ScopedIteration, PostgreSQLDebugCursor):
+    pass
+
+
 class DatabaseWrapper(PostgreSQLWrapper):
     """Session path is reapplied, never cached or silently ignored.
 
@@ -47,8 +70,17 @@ class DatabaseWrapper(PostgreSQLWrapper):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        # A downstream backend's own compilers are left alone, without the iteration guard.
+        if self.ops.compiler_module == PostgreSQLOperations.compiler_module:
+            self.ops.compiler_module = "partitiondb.adapters.django.backend.compiler"
         if self.settings_dict.get("OPTIONS", {}).get("pool"):
             raise ImproperlyConfigured("PartitionDB Django backend does not support driver pooling")
+
+    def make_cursor(self, cursor):
+        return ScopedCursor(cursor, self)
+
+    def make_debug_cursor(self, cursor):
+        return ScopedDebugCursor(cursor, self)
 
     def get_connection_params(self):
         params = super().get_connection_params()

@@ -11,7 +11,7 @@ from unittest.mock import patch
 import psycopg
 from psycopg import sql
 
-from tests.access_integration_scenario import configure
+from tests.access_integration_scenario import CREDENTIAL_VERIFIED, configure
 
 
 def main():
@@ -86,7 +86,7 @@ def main():
                 assert AccessRecoveryAudit.objects.get(tenant_id=tenant.id).database_alias == "dedicated"
             else:
                 response = platform.post(
-                    "/admin/partitiondb_registry/tenant/add/",
+                    "/admin/partitiondb_registry/tenant/add/schema/",
                     {
                         "name": "Dedicated",
                         "schema": "org_same",
@@ -108,7 +108,7 @@ def main():
             assert AccessOperation.objects.get(tenant_id=tenant.id).state == "completed"
             page = platform.get(f"/admin/partitiondb_registry/tenant/{tenant.id}/access-status/")
             assert page.status_code == 200
-            assert "Verified — fresh password connection succeeded".encode() in page.content
+            assert CREDENTIAL_VERIFIED in page.content
             # The reserved database cannot be silently assigned to another tenant.
             try:
                 call_command(

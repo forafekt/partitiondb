@@ -11,6 +11,11 @@ import psycopg
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
 
+# Evidence rows as rendered by partitiondb/admin/access_status.html.
+CREDENTIAL_VERIFIED = b"<dt>Fresh credential authentication verified</dt><dd>Yes</dd>"
+CREDENTIAL_UNVERIFIED = b"<dt>Fresh credential authentication verified</dt><dd>No</dd>"
+OWNERSHIP_VERIFIED = b"<dt>Ownership verified</dt><dd>Yes</dd>"
+
 
 def configure():
     sys.path.insert(0, str(Path(__file__).parent / "django_project"))
@@ -129,8 +134,8 @@ def main():
             status_url = f"/admin/partitiondb_registry/tenant/{normal.pk}/access-status/"
             page = client.get(status_url)
             assert page.status_code == 200
-            assert "Verified — fresh password connection succeeded".encode() in page.content
-            assert "Verified — journal, receipt and current role OID match".encode() in page.content
+            assert CREDENTIAL_VERIFIED in page.content
+            assert OWNERSHIP_VERIFIED in page.content
             with access_context(str(normal.pk)) as context:
                 secret = context.credentials.get(normal.credential_ref)
                 path = context.credentials._path(normal.credential_ref)
@@ -138,13 +143,13 @@ def main():
                     path.write_text("deliberately-invalid-password")
                     page = client.get(status_url)
                     assert page.status_code == 200
-                    assert "Not verified — credential unavailable".encode() in page.content
-                    assert "Verified — journal, receipt and current role OID match".encode() in page.content
+                    assert CREDENTIAL_UNVERIFIED in page.content
+                    assert OWNERSHIP_VERIFIED in page.content
                     assert secret.encode() not in page.content
                     assert b"deliberately-invalid-password" not in page.content
                 finally:
                     path.write_text(secret)
-            assert "Verified — fresh password connection succeeded".encode() in client.get(status_url).content
+            assert CREDENTIAL_VERIFIED in client.get(status_url).content
             assert AccessOperation.objects.get(tenant_id=str(normal.pk)).state == "completed"
             assert not AccessRecoveryAudit.objects.exists()
 

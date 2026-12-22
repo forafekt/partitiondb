@@ -30,6 +30,10 @@ class TenantRouter:
         if label in tenant_apps:
             if tenant is None:
                 raise MissingTenant("Tenant model accessed without a tenant")
+            # refresh_from_db and related access must not reload a stale instance elsewhere.
+            origin = getattr(hints.get("instance"), "_partitiondb_tenant", None)
+            if origin is not None and origin != tenant:
+                raise ImproperlyConfigured("Tenant model instance crossed its routing boundary")
             return tenant.database
         raise ImproperlyConfigured(f"Unclassified application: {label}")
 

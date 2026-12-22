@@ -138,6 +138,10 @@ The request middleware opens this boundary for you. It rolls back responses with
 
 - Streaming responses are unsupported.
 - Finish querysets, file reads and model work before leaving the scope.
+- Consume `.iterator()`, `.raw()` and cursor results inside the scope that opened them. As a backstop, a row read from results opened under one tenant is rejected with `ImproperlyConfigured` while a different tenant, or none, is active; a database cursor error can surface first. Results opened outside a tenant scope are not checked, and a later scope for the same tenant is not detected. Django's base `refresh_from_db` likewise rejects another tenant's instance, but a model override that never calls `super()` skips that check. None of this is a boundary for data already in memory:
+  - Objects already loaded stay readable anywhere, including the rest of a batch buffered by `prefetch_related().iterator()` or `aiterator()`. They keep their original tenant, so saving them elsewhere is still refused.
+  - Explicit `fetchone`/`fetchmany`/`fetchall` calls on a raw cursor, Django's `FETCH_PEERS` fetch mode, `using=` on related queries, and a custom compiler module are not checked.
+- Never pass another tenant's instances to `bulk_update` or `bulk_create`. Django sends no signal for them, so nothing can check where they came from.
 - Never move ORM instances or cursors between tenants.
 - `atomic_tenant` accepts a *trusted* identity. It does not check registry active status or membership, so explicit services and jobs must resolve an active identity and authorize their caller first.
 - For async views, wrap the whole synchronous service with `sync_to_async(thread_sensitive=True)`.

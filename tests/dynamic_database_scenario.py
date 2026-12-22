@@ -69,7 +69,7 @@ def main():
 
         from partitiondb.adapters.django import get_tenant_model
         from partitiondb.adapters.django.access_control.models import DatabaseOperation, TenantDatabaseTarget
-        from partitiondb.adapters.django.databases.routes import NEW_DATABASE, database_profiles, managed_alias
+        from partitiondb.adapters.django.databases.routes import database_profiles, managed_alias
         from partitiondb.adapters.django.registry.workflow import get_workflow, resolve_host
         from partitiondb.adapters.django.registry_app.models import Membership
         from partitiondb.adapters.django.routing.scope import atomic_tenant
@@ -90,19 +90,20 @@ def main():
         platform.force_login(root)
         identities = []
         try:
-            page = platform.get("/admin/partitiondb_registry/tenant/add/")
+            chooser = platform.get("/admin/partitiondb_registry/tenant/add/")
+            assert b'href="/admin/partitiondb_registry/tenant/add/database/"' in chooser.content
+            page = platform.get("/admin/partitiondb_registry/tenant/add/database/")
             assert page.status_code == 200
-            assert b"New database + tenant schema" in page.content
+            assert b"Create database tenant" in page.content
             call_command("create_tenant", name="Shared", schema="demo", hostname="shared.localhost", verbosity=0)
             shared = model.objects.get(name="Shared").as_tenant()
             names = os.environ["PARTITIONDB_DYNAMIC_DATABASE_NAMES"].split(",")
             response = platform.post(
-                "/admin/partitiondb_registry/tenant/add/",
+                "/admin/partitiondb_registry/tenant/add/database/",
                 {
                     "name": "Dynamic first",
                     "schema": "demo",
                     "hostname": "demo-db-tenant.localhost",
-                    "database_alias": NEW_DATABASE,
                     "database_profile": profile,
                     "database_name": names[0],
                     "access_policy": "shared",
